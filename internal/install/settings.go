@@ -90,8 +90,11 @@ func carrySettings(ctx context.Context, minecraftDir, gameDir, work string, jars
 	c := carrier{ctx: ctx, from: filepath.Join(minecraftDir, "config"), to: filepath.Join(gameDir, "config"), work: work, tops: map[string]bool{}}
 	entries, err := os.ReadDir(c.from)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		// Nobody had a turn, so all of it is for the next run.
-		return brought{mods: tidy(had), left: tidy(append(slices.Clone(retry), "."))}, ctx.Err()
+		// The new mods had no turn, so all of it is for the next run.
+		if len(fresh) > 0 {
+			retry = append(slices.Clip(retry), ".")
+		}
+		return brought{mods: tidy(had), left: tidy(retry)}, ctx.Err()
 	}
 	for _, name := range retry {
 		if name != "." && filepath.IsLocal(filepath.FromSlash(name)) {
@@ -417,8 +420,9 @@ func (m mod) byID(name string, inCode bool) (best int) {
 
 // startsWithID says how many letters and digits of an id a name starts with, if
 // it's all of them and the name then ends or goes on with something else:
-// sodium-options.json is Sodium's, and sodiumdynamiclights.toml isn't. An id of
-// one letter is too little to go by.
+// sodium-options.json is Sodium's, and sodiumdynamiclights.toml isn't. A number
+// can follow, as in fallingleaves2.json. An id of one letter is too little to go
+// by.
 func startsWithID(name, id string) int {
 	word := func(c byte) bool { return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' }
 	at, letters := 0, 0
@@ -435,7 +439,8 @@ func startsWithID(name, id string) int {
 		at++
 		letters++
 	}
-	if letters < 2 || at < len(name) && word(name[at]) {
+	rest := strings.TrimLeft(name[at:], "0123456789")
+	if letters < 2 || rest != "" && word(rest[0]) {
 		return 0
 	}
 	return letters

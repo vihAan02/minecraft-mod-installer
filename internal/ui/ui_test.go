@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -172,5 +173,46 @@ func TestSettingsThatWereLeft(t *testing.T) {
 	c.finish(install.Result{Unsettled: 2}, nil)
 	if now := c.State(); now.Button != launcherButton || !now.Done || len(now.Message) > 185 {
 		t.Errorf("after the second try it shows %+v", now)
+	}
+}
+
+// Whoever closes the window on that screen gets the same offer next time, until
+// they have played.
+func TestSettingsThatWereLeftLastTime(t *testing.T) {
+	dir, p := t.TempDir(), testPack("9")
+	os.WriteFile(filepath.Join(dir, "launcher_profiles.json"), []byte("{}"), 0o644)
+	if _, err := install.Run(context.Background(), p, install.Options{MinecraftDir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	game := install.GameDir(dir, p)
+	state := filepath.Join(game, ".installer", "state.json")
+	leave := func() {
+		var s map[string]any
+		b, _ := os.ReadFile(state)
+		if err := json.Unmarshal(b, &s); err != nil {
+			t.Fatal(err)
+		}
+		s["retry"] = []string{"one.json"}
+		b, _ = json.Marshal(s)
+		os.WriteFile(state, b, 0o644)
+	}
+	leave()
+	s := open(t, dir, source.Found{Pack: p, Fresh: true})
+	if now := s.settled(); now.Headline != "Some settings are missing" || now.Button != "Try again" {
+		t.Fatalf("opened again it shows %+v", now)
+	}
+	s.Press()
+	if now := s.settled(); !now.Done {
+		t.Fatalf("after the try it shows %+v", now)
+	}
+	leave()
+	log, later := filepath.Join(game, "logs", "latest.log"), time.Now().Add(time.Minute)
+	os.MkdirAll(filepath.Dir(log), 0o755)
+	os.WriteFile(log, nil, 0o644)
+	if err := os.Chtimes(log, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if now := open(t, dir, source.Found{Pack: p, Fresh: true}).settled(); now.Headline != "You're up to date" {
+		t.Errorf("after playing it shows %+v", now)
 	}
 }

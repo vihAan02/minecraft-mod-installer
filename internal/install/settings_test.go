@@ -353,6 +353,12 @@ func TestSettingsAreTriedAgain(t *testing.T) {
 	defer unlock()
 	p := s.pack("1", "0.20.1", map[string]string{"one.jar": modJar(t, `{"id":"one"}`, nil)}, nil)
 	here := filepath.Join(GameDir(dir, p), "config")
+	// Having played before this install doesn't count.
+	log, before := filepath.Join(GameDir(dir, p), "logs", "latest.log"), time.Now().Add(-time.Hour)
+	put(t, log, "")
+	if err := os.Chtimes(log, before, before); err != nil {
+		t.Fatal(err)
+	}
 	res, err := run(p, dir)
 	if got := snapshot(t, here); err != nil || res.Unsettled != 3 || !maps.Equal(got, map[string]string{"one/a.txt": "mine"}) {
 		t.Fatalf("first run: %+v %v, the pack got %v", res, err, got)
@@ -423,6 +429,11 @@ func TestSettingsFolderThatCantBeRead(t *testing.T) {
 	res, err := run(p, dir)
 	if got := snapshot(t, filepath.Join(GameDir(dir, p), "config")); err != nil || res.Unsettled != 0 || !maps.Equal(got, map[string]string{"one.json": "mine"}) {
 		t.Errorf("second run: %+v %v, the pack got %v", res, err, got)
+	}
+	// With no new mod there is nothing to bring, so nothing is missing.
+	os.Chmod(usual, 0)
+	if res, err := run(p, dir); err != nil || res.Unsettled != 0 {
+		t.Errorf("third run: %+v %v", res, err)
 	}
 }
 
@@ -555,6 +566,8 @@ func TestStartsWithID(t *testing.T) {
 		{"cloth.json", "cloth-config", false},
 		{"yet_another_config_lib_v3.json", "yet_another_config_lib_v3", true},
 		{"x.json", "x", false},
+		{"fallingleaves2.json", "fallingleaves", true},
+		{"map3d.json", "map", false},
 		{"", "sodium", false},
 		{"anything", "", false},
 	} {

@@ -94,6 +94,12 @@ func InstalledVersion(minecraftDir string, p *pack.Pack) string {
 	return readState(GameDir(minecraftDir, p)).Version
 }
 
+// Unsettled says whether there are settings that another run could still bring.
+func Unsettled(minecraftDir string, p *pack.Pack) bool {
+	gameDir := GameDir(minecraftDir, p)
+	return len(readState(gameDir).Retry) > 0 && !playedSince(gameDir)
+}
+
 // Intact says whether everything this pack needs is in place, so that nobody
 // is asked to repair something that works.
 func Intact(minecraftDir string, p *pack.Pack) bool {
