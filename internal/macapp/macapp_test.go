@@ -94,3 +94,36 @@ func TestDiskImageHoldsTheVolume(t *testing.T) {
 		t.Error("the first chunk doesn't unpack to the start of the volume")
 	}
 }
+
+func TestFileTypesAreDropped(t *testing.T) {
+	be := binary.BigEndian
+	v := make([]byte, 4096*3)
+	copy(v[1024:], "H+")
+	be.PutUint32(v[1024+40:], 4096)
+	be.PutUint32(v[1024+272+16:], 1) // the catalog is the second and third block
+	be.PutUint32(v[1024+272+20:], 2)
+	be.PutUint16(v[4096+32:], 4096)
+	leaf := v[8192:]
+	leaf[8] = 0xff
+	records := []struct {
+		kind uint16
+		mark string
+	}{{2, "????????"}, {2, "slnkrhap"}, {1, "????????"}}
+	be.PutUint16(leaf[10:], uint16(len(records)))
+	at := 14
+	for i, r := range records {
+		be.PutUint16(leaf[4096-2*(i+1):], uint16(at))
+		be.PutUint16(leaf[at:], 8)
+		be.PutUint16(leaf[at+10:], r.kind)
+		copy(leaf[at+10+48:], r.mark)
+		at += 10 + 248
+	}
+	dropFileTypes(v)
+	for i, want := range []string{"\x00\x00\x00\x00\x00\x00\x00\x00", "slnkrhap", "????????"} {
+		if got := string(leaf[14+258*i+58:][:8]); got != want {
+			t.Errorf("record %d: %q, want %q", i, got, want)
+		}
+	}
+	dropFileTypes(nil)
+	dropFileTypes(make([]byte, 5000))
+}

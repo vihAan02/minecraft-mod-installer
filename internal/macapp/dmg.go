@@ -40,6 +40,8 @@ func WriteDMG(dir, volume, to string) error {
 		return err
 	}
 
+	dropFileTypes(raw)
+
 	// xorriso leaves one block marked wrongly. Apple's own checker, which
 	// hfsprogs carries, repairs it, and a second pass proves the result.
 	part := filepath.Join(work, "volume.hfs")
@@ -83,6 +85,58 @@ func macPartition(disk []byte) ([]byte, error) {
 		}
 	}
 	return nil, fmt.Errorf("xorriso made no Mac partition")
+}
+
+// dropFileTypes clears the old kind of file type, "????", that xorriso writes
+// beside every file. A signed app may not have one: macOS then finds the
+// signature faulty, although every file is as it was signed.
+func dropFileTypes(volume []byte) {
+	const header, catalog = 1024, 1024 + 272
+	be := binary.BigEndian
+	if len(volume) < header+512 || string(volume[header:header+2]) != "H+" {
+		return
+	}
+	block := int(be.Uint32(volume[header+40:]))
+	for extent := range 8 {
+		at := catalog + 16 + 8*extent
+		start, size := int(be.Uint32(volume[at:]))*block, int(be.Uint32(volume[at+4:]))*block
+		if size == 0 || start+size > len(volume) {
+			return
+		}
+		tree := volume[start : start+size]
+		if extent == 0 && len(tree) < 512 {
+			return
+		}
+		// The first node says how big each one is.
+		nodeSize := int(be.Uint16(volume[int(be.Uint32(volume[catalog+16:]))*block+32:]))
+		if nodeSize < 512 {
+			return
+		}
+		for ; len(tree) >= nodeSize; tree = tree[nodeSize:] {
+			node := tree[:nodeSize]
+			if node[8] != 0xff { // only leaves list files
+				continue
+			}
+			for i := range int(be.Uint16(node[10:])) {
+				slot := nodeSize - 2*(i+1)
+				if slot < 14 {
+					break
+				}
+				record := int(be.Uint16(node[slot:]))
+				if record+2 > nodeSize {
+					break
+				}
+				record += 2 + int(be.Uint16(node[record:])) // past the name
+				record += record % 2
+				if record+56 > nodeSize || be.Uint16(node[record:]) != 2 { // 2 is a file
+					continue
+				}
+				if kind := node[record+48 : record+56]; string(kind) == "????????" {
+					clear(kind)
+				}
+			}
+		}
+	}
 }
 
 // trimVolume drops the padding xorriso leaves after the end of the volume.
