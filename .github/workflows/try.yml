@@ -1,6 +1,6 @@
-# Tries the newest Windows installer on a real Windows: takes pictures of its
-# window, and presses Install once. Start it by hand on the Actions page.
-name: Try on Windows
+# Tries the newest installers on a real Windows and on real Macs, and takes
+# pictures of the Windows window. Start it by hand on the Actions page.
+name: Try the installers
 
 on: workflow_dispatch
 
@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  try:
+  windows:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -52,3 +52,31 @@ jobs:
         with:
           name: pictures
           path: pictures
+
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Get the newest installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release download --pattern '*-installer.dmg' --output installer.dmg
+      - name: Open the file as a double-click does
+        run: |
+          sw_vers
+          open installer.dmg
+          for i in $(seq 30); do app=$(ls -d /Volumes/*/Install*.app 2>/dev/null | head -1); [ -n "$app" ] && break; sleep 1; done
+          [ -n "$app" ] || { echo "macOS couldn't open the disk image"; hdiutil attach -nobrowse installer.dmg; exit 1; }
+          codesign --verify --deep --strict "$app"
+          echo "APP=$app" >>"$GITHUB_ENV"
+      - name: Install
+        run: |
+          mkdir mc
+          echo '{"profiles":{},"settings":{},"version":3}' >mc/launcher_profiles.json
+          "$APP"/Contents/MacOS/* -headless -minecraft-dir "$PWD/mc"
+          test "$(find mc -name '*.jar' | wc -l)" -gt 1

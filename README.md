@@ -53,7 +53,7 @@ Either way, GitHub notices the change, checks the list, builds both installers a
 
 ### The friends' page
 
-`site/` is one plain page with a button for Windows and one for Mac. It goes on Vercel as a project of its own, with `site` as its root folder and without Deployment Protection. Its short addresses lead to the newest release here:
+`site/` is one plain page with a button for Windows and one for Mac. It is online at https://w27-smp-mods.vercel.app, as a Vercel project with `site` as its root folder. Every push here updates it. Its short addresses lead to the newest release here:
 
 | Address | Leads to |
 | --- | --- |
@@ -183,7 +183,7 @@ Run the automated tests with `go test ./...`. GitHub runs them before every rele
 - `internal/source/`: finding the newest pack
 - `internal/ui/`: what the window says
 - `site/`: the friends' download page
-- `.github/workflows/`: `release.yml` builds and publishes, and `windows.yml` tries the newest installer on Windows when you start it by hand
+- `.github/workflows/`: `release.yml` builds and publishes, and `try.yml` tries the newest installers on Windows and Macs when you start it by hand
 - `cmd/installer/`: the Windows and Mac windows
 - `cmd/build/` and `internal/macapp/`: the build command, the Mac app and the disk image
 
