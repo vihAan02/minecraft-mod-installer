@@ -235,6 +235,7 @@ func TestSettingsOfModsThatAreOnlyNamed(t *testing.T) {
 	p := s.pack("1", "0.20.1", map[string]string{"one.jar": modJar(t, `{"id":"one"}`, map[string]string{
 		"x/Others.class": class("isModLoaded", "worldedit"),
 		"x/Config.class": class("getConfigDir()", "create()", "unusual"),
+		"x/Field.class":  class("config()", "worldedit"), // something else that is called config
 	})}, nil)
 	if _, err := run(p, dir); err != nil {
 		t.Fatal(err)
@@ -275,8 +276,8 @@ func TestSettingsStopWhenTheWindowCloses(t *testing.T) {
 	cancel()
 	jar := modJar(t, `{"id":"one"}`, nil)
 	jars := []jarFile{{"mods/one.jar", func() ([]byte, error) { return []byte(jar), nil }}}
-	if _, n, err := carrySettings(ctx, dir, game, work, jars, state{}); !errors.Is(err, context.Canceled) || n != 0 {
-		t.Errorf("got %d, %v", n, err)
+	if got, err := carrySettings(ctx, dir, game, work, jars, state{}); !errors.Is(err, context.Canceled) || got.carried != 0 {
+		t.Errorf("got %+v, %v", got, err)
 	}
 }
 
@@ -291,7 +292,7 @@ func TestSettingsAreNeverReplaced(t *testing.T) {
 	if _, err := run(p, dir); err != nil {
 		t.Fatal(err)
 	}
-	if got := snapshot(t, config); !maps.Equal(got, map[string]string{"one.json": "new", "one/b.txt": "new"}) {
+	if got := snapshot(t, config); !maps.Equal(got, map[string]string{"one.json": "new", "one/a.txt": "old", "one/b.txt": "new"}) {
 		t.Errorf("settings that were there became %v", got)
 	}
 }
@@ -304,6 +305,7 @@ func TestSettingsThatStayBehind(t *testing.T) {
 	if err := os.Truncate(filepath.Join(config, "one-cache.bin"), maxSetting+1); err != nil {
 		t.Fatal(err)
 	}
+	put(t, filepath.Join(config, "one", "d"), "small")
 	for _, name := range []string{"a", "b", "c"} { // each is fine, but not all of them
 		put(t, filepath.Join(config, "one", name), "")
 		if err := os.Truncate(filepath.Join(config, "one", name), maxTogether/2-1); err != nil {
@@ -320,8 +322,186 @@ func TestSettingsThatStayBehind(t *testing.T) {
 	if _, err := run(p, dir); err != nil {
 		t.Fatal(err)
 	}
-	if got := snapshot(t, filepath.Join(GameDir(dir, p), "config")); !maps.Equal(got, map[string]string{"one.json": "fine"}) {
-		t.Errorf("the pack got %v", slices.Collect(maps.Keys(got)))
+	if got := slices.Sorted(maps.Keys(snapshot(t, filepath.Join(GameDir(dir, p), "config")))); !slices.Equal(got, []string{"one.json", "one/a", "one/d"}) {
+		t.Errorf("the pack got %v", got)
+	}
+}
+
+// What couldn't be copied gets another try, and nothing else does.
+func TestSettingsAreTriedAgain(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs files that can't be read")
+	}
+	s, dir := newSite(t), newMinecraft(t)
+	usual := filepath.Join(dir, "config")
+	for _, name := range []string{"one.json", "one/a.txt", "one/b.txt", "one/deep/c.txt"} {
+		put(t, filepath.Join(usual, name), "mine")
+	}
+	locked := []string{"one.json", "one/b.txt", "one/deep"}
+	for _, name := range locked {
+		if err := os.Chmod(filepath.Join(usual, name), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unlock := func() {
+		for _, name := range locked {
+			os.Chmod(filepath.Join(usual, name), 0o755)
+		}
+	}
+	defer unlock()
+	p := s.pack("1", "0.20.1", map[string]string{"one.jar": modJar(t, `{"id":"one"}`, nil)}, nil)
+	here := filepath.Join(GameDir(dir, p), "config")
+	res, err := run(p, dir)
+	if got := snapshot(t, here); err != nil || res.Unsettled != 3 || !maps.Equal(got, map[string]string{"one/a.txt": "mine"}) {
+		t.Fatalf("first run: %+v %v, the pack got %v", res, err, got)
+	}
+	unlock()
+	os.Remove(filepath.Join(here, "one", "a.txt")) // this one had its turn
+	put(t, filepath.Join(here, "one", "b.txt"), "new")
+	res, err = run(p, dir)
+	want := map[string]string{"one.json": "mine", "one/b.txt": "new", "one/deep/c.txt": "mine"}
+	if got := snapshot(t, here); err != nil || res.Unsettled != 0 || !maps.Equal(got, want) {
+		t.Fatalf("second run: %+v %v, the pack got %v", res, err, got)
+	}
+	if left := readState(GameDir(dir, p)).Retry; len(left) != 0 {
+		t.Errorf("%v is still to do", left)
+	}
+}
+
+func TestSettingsFolderThatCantBeRead(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs a folder that can't be read")
+	}
+	s, dir := newSite(t), newMinecraft(t)
+	usual := filepath.Join(dir, "config")
+	put(t, filepath.Join(usual, "one.json"), "mine")
+	put(t, filepath.Join(usual, "two.json"), "of another mod")
+	os.Chmod(usual, 0)
+	defer os.Chmod(usual, 0o755)
+	p := s.pack("1", "0.20.1", map[string]string{"one.jar": modJar(t, `{"id":"one"}`, nil)}, nil)
+	if res, err := run(p, dir); err != nil || res.Unsettled != 1 || res.Settings != 0 {
+		t.Fatalf("first run: %+v %v", res, err)
+	}
+	os.Chmod(usual, 0o755)
+	res, err := run(p, dir)
+	if got := snapshot(t, filepath.Join(GameDir(dir, p), "config")); err != nil || res.Unsettled != 0 || !maps.Equal(got, map[string]string{"one.json": "mine"}) {
+		t.Errorf("second run: %+v %v, the pack got %v", res, err, got)
+	}
+}
+
+// A mod that joins later gets what is its own, and nothing that belongs to a
+// mod that has had its turn.
+func TestSettingsOfAModThatJoinsLater(t *testing.T) {
+	s, dir := newSite(t), newMinecraft(t)
+	mine := map[string]string{
+		"one.txt":           "one moved this to a new file since",
+		"one-extra.json":    "two's by id",
+		"shared/small.txt":  "one's",
+		"shared/big/a.txt":  "two's",
+		"shared/common.txt": "of both",
+	}
+	first := s.pack("1", "0.20.1", map[string]string{"one.jar": modJar(t, `{"id":"one"}`, map[string]string{
+		"x/C.class": class("getConfigDir()", "shared/small.txt", "common.txt", "one-extra.json"),
+	})}, nil)
+	if _, err := run(first, dir); err != nil {
+		t.Fatal(err)
+	}
+	here := filepath.Join(GameDir(dir, first), "config")
+	put(t, filepath.Join(here, "shared", "new.txt"), "from playing")
+	for name, body := range mine {
+		put(t, filepath.Join(dir, "config", name), body)
+	}
+	one := modJar(t, `{"id":"one"}`, map[string]string{"x/C.class": class("getConfigDir()", "shared/small.txt", "common.txt", "one-extra.json")})
+	two := modJar(t, `{"id":"one-extra"}`, map[string]string{"x/C.class": class("getConfigDir()", "shared/big", "common.txt", "one.txt")})
+	if _, err := run(s.pack("2", "0.20.1", map[string]string{"one.jar": one, "two.jar": two}, nil), dir); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"shared/new.txt": "from playing", "one-extra.json": mine["one-extra.json"], "shared/big/a.txt": mine["shared/big/a.txt"]}
+	if got := snapshot(t, here); !maps.Equal(got, want) {
+		t.Errorf("the pack got\n%v\nwant\n%v", got, want)
+	}
+}
+
+// The usual game can have mods that the pack doesn't, and theirs is theirs.
+func TestSettingsOfModsThatThePackDoesntHave(t *testing.T) {
+	s, dir := newSite(t), newMinecraft(t)
+	for _, name := range []string{"one-lights.toml", "one-options.json", "map/a.txt", "lib.json"} {
+		put(t, filepath.Join(dir, "config", name), "x")
+	}
+	put(t, filepath.Join(dir, "mods", "lights.jar"), modJar(t, `{"id":"onelights"}`, nil))
+	put(t, filepath.Join(dir, "mods", "map.JAR"), modJar(t, `{"id":"map"}`, nil))
+	put(t, filepath.Join(dir, "mods", "lib.jar"), modJar(t, `{"id":"lib"}`, nil))
+	put(t, filepath.Join(dir, "mods", "one.jar"), modJar(t, `{"id":"one","provides":["one-options"]}`, nil))
+	put(t, filepath.Join(dir, "mods", "broken.jar"), "x")
+	p := s.pack("1", "0.20.1", map[string]string{"one.jar": modJar(t, `{"id":"one","jars":[{"file":"l.jar"}]}`, map[string]string{
+		"l.jar":     modJar(t, `{"id":"lib"}`, nil),
+		"x/C.class": class("getConfigDir()", "map"),
+	})}, nil)
+	if _, err := run(p, dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.Sorted(maps.Keys(snapshot(t, filepath.Join(GameDir(dir, p), "config")))); !slices.Equal(got, []string{"lib.json", "one-options.json"}) {
+		t.Errorf("the pack got %v", got)
+	}
+}
+
+// Fabric takes line breaks inside a text, and other mistakes too.
+func TestSettingsOfModsWithOddities(t *testing.T) {
+	s, dir := newSite(t), newMinecraft(t)
+	names := []string{"breaks.json", "types.json", "types-inner.json", "OddName.cfg", "oddfolder/a.txt"}
+	for _, name := range names {
+		put(t, filepath.Join(dir, "config", name), "x")
+	}
+	p := s.pack("1", "0.20.1", map[string]string{
+		"a.jar": modJar(t, "{\"id\":\"breaks\",\"description\":\"two\nlines\"}", nil),
+		"b.jar": modJar(t, `{"id":"types","provides":"x","jars":[7,{"file":"i.jar"}]}`, map[string]string{"i.jar": modJar(t, `{"id":"types-inner"}`, nil)}),
+		"c.jar": modJar(t, `{"id":"pieces"}`, map[string]string{
+			"x/A.class": class("config\x01OddName.cfg"),
+			"x/B.class": class("getConfigDir()", "\x01/oddfolder/\x01"),
+		}),
+	}, nil)
+	if _, err := run(p, dir); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(names)
+	if got := slices.Sorted(maps.Keys(snapshot(t, filepath.Join(GameDir(dir, p), "config")))); !slices.Equal(got, names) {
+		t.Errorf("the pack got %v", got)
+	}
+}
+
+// Version 2 wrote down the new mods before it put them in place.
+func TestSettingsAfterAnOlderUpdateThatWasCutShort(t *testing.T) {
+	s, dir := newSite(t), newMinecraft(t)
+	one, two := modJar(t, `{"id":"one"}`, nil), modJar(t, `{"id":"two"}`, nil)
+	first := s.pack("1", "0.20.1", map[string]string{"one.jar": one}, nil)
+	if _, err := run(first, dir); err != nil {
+		t.Fatal(err)
+	}
+	game := GameDir(dir, first)
+	old := readState(game)
+	old.Mods = nil
+	old.Files["mods/two.jar"] = hashBytes([]byte(two))
+	if err := old.write(game); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(dir, "config", "one.json"), "old")
+	put(t, filepath.Join(dir, "config", "two.json"), "mine")
+	if _, err := run(s.pack("2", "0.20.1", map[string]string{"one.jar": one, "two.jar": two}, nil), dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshot(t, filepath.Join(game, "config")); !maps.Equal(got, map[string]string{"two.json": "mine"}) {
+		t.Errorf("the pack got %v", got)
+	}
+}
+
+// A jar can list the same big jar again and again.
+func TestReadModStopsAtTooMuch(t *testing.T) {
+	big := modJar(t, `{"id":"in"}`, map[string]string{"pad.bin": strings.Repeat("\x00", 1<<20)})
+	jar := modJar(t, `{"id":"out","jars":[`+strings.Repeat(`{"file":"in.jar"},`, 20)+`{"file":"in.jar"}]}`, map[string]string{"in.jar": big})
+	m := mod{room: 3*len(big) + 1}
+	m.add([]byte(jar), 0)
+	if len(m.ids) != 4 || !slices.Equal(m.own, []string{"out"}) {
+		t.Errorf("read %v", m.ids)
 	}
 }
 
@@ -341,7 +521,7 @@ func TestStartsWithID(t *testing.T) {
 		{"", "sodium", false},
 		{"anything", "", false},
 	} {
-		if got := startsWithID(c.name, c.id); got != c.want {
+		if got := startsWithID(c.name, c.id) > 0; got != c.want {
 			t.Errorf("startsWithID(%q, %q) is %v", c.name, c.id, got)
 		}
 	}

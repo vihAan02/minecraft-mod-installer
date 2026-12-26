@@ -188,8 +188,8 @@ func (c *Controller) install() {
 	go func() {
 		opt := c.opt.Install
 		opt.OnProgress = c.progress
-		_, err := install.Run(ctx, p, opt)
-		c.finish(err)
+		res, err := install.Run(ctx, p, opt)
+		c.finish(res, err)
 	}()
 }
 
@@ -246,7 +246,7 @@ func (c *Controller) progress(p install.Progress) {
 	}
 }
 
-func (c *Controller) finish(err error) {
+func (c *Controller) finish(res install.Result, err error) {
 	c.mu.Lock()
 	c.state.Busy = false
 	var problem *install.Problem
@@ -259,6 +259,9 @@ func (c *Controller) finish(err error) {
 			does = "go straight into " + c.pack.Server.Name
 		}
 		c.state.Message = fmt.Sprintf("Press Play in the launcher to %s. The first start takes longer, because it downloads Minecraft %s. Keep this installer: open it again whenever there's an update.", does, c.pack.Minecraft)
+		if res.Unsettled > 0 {
+			c.state.Message += " Some settings from your usual game couldn't be copied. The next update tries again."
+		}
 		c.state.Button, c.next = launcherButton, c.launch
 	case errors.As(err, &problem):
 		c.state.Failed, c.state.Percent = true, -1

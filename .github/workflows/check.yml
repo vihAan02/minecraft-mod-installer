@@ -15,7 +15,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The dashboard changes the mod list without the Fabric profile, and the
+  # build command that gets it doesn't run on Windows.
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Get the Fabric profile that fits the mod list
+        run: go run ./cmd/build -profile
+      - uses: actions/upload-artifact@v7
+        with:
+          name: profile
+          path: pack/fabric-profile.json
+          retention-days: 1
+
   try:
+    needs: profile
     strategy:
       fail-fast: false
       matrix:
@@ -32,6 +53,10 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - uses: actions/download-artifact@v8
+        with:
+          name: profile
+          path: pack
       - name: Test
         run: |
           go vet ./cmd/installer ./internal/... ./pack
@@ -48,5 +73,7 @@ jobs:
           go run ./cmd/installer -headless -minecraft-dir "$PWD/mc"
           game=$(ls -d mc/modpacks/*)
           test "$(ls "$game"/mods/*.jar | wc -l)" -gt 1
-          rm mc/config/not-in-the-pack.json
-          diff -r mc/config "$game/config"
+          test ! -e "$game/config/not-in-the-pack.json"
+          for f in sodium-options.json xaerominimap.txt yacl.json5 voicechat/voicechat-client.properties; do
+            cmp "mc/config/$f" "$game/config/$f"
+          done

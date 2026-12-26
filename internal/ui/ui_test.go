@@ -159,3 +159,13 @@ func TestPlain(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsThatWereLeftAreMentioned(t *testing.T) {
+	for left, want := range map[int]bool{0: false, 2: true} {
+		c := &Controller{pack: &pack.Pack{}, onChange: func() {}}
+		c.finish(install.Result{Unsettled: left}, nil)
+		if got := strings.Contains(c.state.Message, "couldn't be copied"); got != want || !c.state.Done {
+			t.Errorf("with %d left the window says %q", left, c.state.Message)
+		}
+	}
+}
