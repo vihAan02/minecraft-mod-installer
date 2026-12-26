@@ -55,7 +55,7 @@ type state struct {
 	Files   map[string]string `json:"files"`
 	Server  string            `json:"server,omitempty"` // the address in the multiplayer list
 	Mods    []string          `json:"mods"`             // the ids of mods whose settings were brought over, if there were any
-	Retry   []string          `json:"retry,omitempty"`  // settings that couldn't be brought over yet
+	Retry   []string          `json:"retry,omitempty"`  // settings to try once more, as long as the game hasn't started
 }
 
 func statePath(gameDir string) string { return filepath.Join(gameDir, ".installer", "state.json") }

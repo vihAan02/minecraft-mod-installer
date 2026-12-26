@@ -63,6 +63,7 @@ type Controller struct {
 	state  State
 	next   func() // what the button does now
 	cancel context.CancelFunc
+	asked  bool // whether to try the settings again
 }
 
 const launcherButton = "Open the Minecraft Launcher"
@@ -251,6 +252,13 @@ func (c *Controller) finish(res install.Result, err error) {
 	c.state.Busy = false
 	var problem *install.Problem
 	switch {
+	case err == nil && res.Unsettled > 0 && !c.asked:
+		// Only before the first start, and only once, so that nobody is stuck here.
+		c.asked = true
+		c.state.Percent = -1
+		c.state.Headline = "Some settings are missing"
+		c.state.Message = "The pack is installed, but some mod settings from your usual game couldn't be copied. Try again before you play. If that doesn't help, the mods start with fresh settings."
+		c.state.Button, c.next = "Try again", c.install
 	case err == nil:
 		c.state.Done, c.state.Percent = true, 100
 		c.state.Headline = "All set"
@@ -259,9 +267,6 @@ func (c *Controller) finish(res install.Result, err error) {
 			does = "go straight into " + c.pack.Server.Name
 		}
 		c.state.Message = fmt.Sprintf("Press Play in the launcher to %s. The first start takes longer, because it downloads Minecraft %s. Keep this installer: open it again whenever there's an update.", does, c.pack.Minecraft)
-		if res.Unsettled > 0 {
-			c.state.Message += " Some settings from your usual game couldn't be copied. The next update tries again."
-		}
 		c.state.Button, c.next = launcherButton, c.launch
 	case errors.As(err, &problem):
 		c.state.Failed, c.state.Percent = true, -1

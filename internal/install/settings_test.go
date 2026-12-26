@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 )
 
 // class is the start of a compiled class with these texts in it, all of them
@@ -195,6 +196,7 @@ func TestSettingsAfterAnOlderInstallerAndAnUpdate(t *testing.T) {
 		t.Fatalf("a mod that was here got old settings: %+v %v", res, err)
 	}
 	// And a mod with a new id says which one it had.
+	put(t, filepath.Join(dir, "config", "uno.json"), "old")
 	third := s.pack("3", "0.20.1", map[string]string{"uno.jar": modJar(t, `{"id":"uno","provides":["one"]}`, nil)}, nil)
 	if res, err := run(third, dir); err != nil || res.Settings != 0 {
 		t.Fatalf("a mod with a new id got old settings: %+v %v", res, err)
@@ -365,6 +367,41 @@ func TestSettingsAreTriedAgain(t *testing.T) {
 	}
 	if left := readState(GameDir(dir, p)).Retry; len(left) != 0 {
 		t.Errorf("%v is still to do", left)
+	}
+}
+
+// Once the friend has played, the mods have newer settings, maybe under other
+// names. The old ones would get in their way.
+func TestSettingsAreNotTriedAgainAfterPlaying(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs files that can't be read")
+	}
+	for _, locked := range []string{"config", "config/one.txt"} {
+		s, dir := newSite(t), newMinecraft(t)
+		put(t, filepath.Join(dir, "config", "one.txt"), "old")
+		put(t, filepath.Join(dir, "config", "two.txt"), "mine")
+		one := modJar(t, `{"id":"one"}`, nil)
+		first := s.pack("1", "0.20.1", map[string]string{"one.jar": one}, nil)
+		os.Chmod(filepath.Join(dir, locked), 0)
+		res, err := run(first, dir)
+		os.Chmod(filepath.Join(dir, locked), 0o755)
+		if err != nil || res.Unsettled != 1 {
+			t.Fatalf("%s: %+v %v", locked, res, err)
+		}
+		game := GameDir(dir, first)
+		log := filepath.Join(game, "logs", "latest.log")
+		put(t, log, "")
+		later := time.Now().Add(time.Minute)
+		if err := os.Chtimes(log, later, later); err != nil {
+			t.Fatal(err)
+		}
+		put(t, filepath.Join(game, "config", "onedir", "one.txt"), "new")
+		next := s.pack("2", "0.20.1", map[string]string{"one.jar": one, "two.jar": modJar(t, `{"id":"two"}`, nil)}, nil)
+		res, err = run(next, dir)
+		want := map[string]string{"onedir/one.txt": "new", "two.txt": "mine"}
+		if got := snapshot(t, filepath.Join(game, "config")); err != nil || res.Unsettled != 0 || !maps.Equal(got, want) {
+			t.Errorf("%s: %+v %v, the pack got %v", locked, res, err, got)
+		}
 	}
 }
 

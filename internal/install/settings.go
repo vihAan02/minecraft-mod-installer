@@ -45,18 +45,27 @@ type jarFile struct {
 type brought struct {
 	mods    []string // the ids of the mods that had their turn, now or before
 	carried int      // how many files and folders of the config folder came along
-	left    []string // what couldn't be read or copied, for the next run to try
+	left    []string // what couldn't be read or copied, for another try before the game starts
 }
 
 // carrySettings brings over the settings of the mods that are new here. A file
 // that is there already stays as it is, and the usual game's folder is only
 // read. What can't be read or copied is left for the next run, because the mods
-// work without it. Only the end of ctx is an error.
+// work without it. That ends when the game has started, because the mods then
+// have settings of their own. Only the end of ctx is an error.
 func carrySettings(ctx context.Context, minecraftDir, gameDir, work string, jars []jarFile, old state) (brought, error) {
 	// Installers from before this feature didn't write the ids down.
-	had, unlisted := old.Mods, old.Mods == nil && old.Version != ""
+	// And when nothing could be read, the mods that were started since don't get
+	// old settings any more.
+	started := playedSince(gameDir)
+	unlisted := old.Mods == nil && old.Version != "" || started && slices.Contains(old.Retry, ".")
+	had := old.Mods
 	if unlisted {
-		had = modsHere(gameDir, old)
+		had = append(slices.Clip(had), modsHere(gameDir, old)...)
+	}
+	retry := old.Retry
+	if started {
+		retry = nil
 	}
 	var fresh, turned []jarFile
 	var now, inPack []string
@@ -82,9 +91,9 @@ func carrySettings(ctx context.Context, minecraftDir, gameDir, work string, jars
 	entries, err := os.ReadDir(c.from)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		// Nobody had a turn, so all of it is for the next run.
-		return brought{mods: tidy(had), left: tidy(append(slices.Clone(old.Retry), "."))}, ctx.Err()
+		return brought{mods: tidy(had), left: tidy(append(slices.Clone(retry), "."))}, ctx.Err()
 	}
-	for _, name := range old.Retry {
+	for _, name := range retry {
 		if name != "." && filepath.IsLocal(filepath.FromSlash(name)) {
 			c.bring(name, func(string, bool) bool { return true })
 		}
@@ -98,6 +107,17 @@ func carrySettings(ctx context.Context, minecraftDir, gameDir, work string, jars
 		}
 	}
 	return brought{mods: tidy(append(slices.Clip(had), now...)), carried: len(c.tops), left: tidy(c.left)}, ctx.Err()
+}
+
+// playedSince says whether the game was started after the last install. It
+// writes this log every time.
+func playedSince(gameDir string) bool {
+	log, err := os.Stat(filepath.Join(gameDir, "logs", "latest.log"))
+	if err != nil {
+		return false
+	}
+	installed, err := os.Stat(statePath(gameDir))
+	return err != nil || log.ModTime().After(installed.ModTime())
 }
 
 // tidy sorts names. The list is never nil, because that means an installer from

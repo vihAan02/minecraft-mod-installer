@@ -160,12 +160,17 @@ func TestPlain(t *testing.T) {
 	}
 }
 
-func TestSettingsThatWereLeftAreMentioned(t *testing.T) {
-	for left, want := range map[int]bool{0: false, 2: true} {
-		c := &Controller{pack: &pack.Pack{}, onChange: func() {}}
-		c.finish(install.Result{Unsettled: left}, nil)
-		if got := strings.Contains(c.state.Message, "couldn't be copied"); got != want || !c.state.Done {
-			t.Errorf("with %d left the window says %q", left, c.state.Message)
-		}
+// Missing settings get one more try, and then the friend can play anyway.
+func TestSettingsThatWereLeft(t *testing.T) {
+	c := New(testPack("1"), Options{}, func() {}, func() {})
+	c.finish(install.Result{Unsettled: 2}, nil)
+	if now := c.State(); now.Button != "Try again" || now.Done || now.Failed || now.Busy {
+		t.Errorf("after the first try it shows %+v", now)
+	} else if len(now.Message) > 185 {
+		t.Errorf("%d letters are more than the window has room for", len(now.Message))
+	}
+	c.finish(install.Result{Unsettled: 2}, nil)
+	if now := c.State(); now.Button != launcherButton || !now.Done || len(now.Message) > 185 {
+		t.Errorf("after the second try it shows %+v", now)
 	}
 }
