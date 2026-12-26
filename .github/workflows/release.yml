@@ -1,0 +1,78 @@
+# Every change to the mod list or the installer becomes a new release by
+# itself. Installers that friends already have look at the newest release.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    # Neither of these is part of an installer.
+    paths-ignore: ["site/**", "README.md"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Get the tools for the Mac disk image
+        run: sudo apt-get update -q && sudo apt-get install -yq xorriso hfsprogs
+      - name: Get the Fabric profile that fits the mod list
+        run: go run ./cmd/build -profile
+      - name: Check the code and the mod list
+        run: |
+          go vet ./pack ./internal/... ./cmd/build
+          GOOS=windows go vet ./cmd/installer
+          go test ./...
+      - name: See what is published now
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p dist
+          # No release yet means that this is the first one. Any other failure
+          # has to stop here, or the numbering would start over.
+          if tag=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>answer.txt); then
+            gh release download "$tag" --pattern latest.json --dir dist
+          elif ! grep -q 'HTTP 404' answer.txt; then
+            cat answer.txt >&2
+            exit 1
+          fi
+      - name: Build the installers
+        run: sh build.sh -published
+      - name: Publish
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          if ! ls ./*.mrpack >/dev/null 2>&1; then
+            echo "Nothing has changed, so there is nothing to publish."
+            exit 0
+          fi
+          version=$(jq -r .version latest.json)
+          jq -r '"Minecraft \(.minecraft) with Fabric \(.fabricLoader) and \(.mods) mods.\n\nAlready have the installer? Open it and press **Update**.\n\nNew here? Download the `.exe` on Windows or the `.dmg` on a Mac, and open it."' latest.json >notes.txt
+          # It stays a draft until every file is there, so nobody can get half
+          # of a release.
+          if [ "$(gh release view "v$version" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+            gh release delete "v$version" --yes # left over from a run that was cut short
+          fi
+          gh release create "v$version" --draft --target "$GITHUB_SHA" --title "Version $version" --notes-file notes.txt \
+            ./*-installer.exe ./*-installer.dmg ./*.mrpack latest.json
+          gh release edit "v$version" --draft=false --latest

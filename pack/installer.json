@@ -1,0 +1,10 @@
+{
+  "id": "w27-smp",
+  "memoryMB": 0,
+  "updates": "https://w27-smp-mods.vercel.app/w27-smp.mrpack",
+  "home": "https://w27-smp-mods.vercel.app",
+  "server": {
+    "name": "w27-smp",
+    "address": ""
+  }
+}

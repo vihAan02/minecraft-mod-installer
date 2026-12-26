@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<style>
+/* The dashboard's font, colors and shapes, from minecraft-dashboard/web/src/app.css. */
+@font-face { font-family: Geist; src: url(data:font/woff2;base64,GEIST) format("woff2"); font-weight: 100 900; }
+:root { color-scheme: dark; --bg: #000; --raise: #1a1a1a; --line: #2a2a2a; --ink: #ededed; --soft: #a1a1a1; --faint: #878787; --blue: #52a8ff; --red: #ff6166; }
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body { background: var(--bg); color: var(--ink); font: 14px/20px Geist, system-ui, sans-serif; -webkit-font-smoothing: antialiased; display: flex; flex-direction: column; cursor: default; user-select: none; -webkit-user-select: none; overflow: hidden; }
+header { display: flex; flex: none; gap: 12px; align-items: center; height: 65px; padding: 0 24px; border-bottom: 1px solid var(--line); }
+header div { min-width: 0; }
+header img { width: 32px; height: 32px; }
+h1 { font-size: 15px; line-height: 20px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+header p { color: var(--soft); font-size: 13px; line-height: 18px; }
+main { padding: 22px 24px 0; height: 138px; flex: none; }
+h2 { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -.025em; margin-bottom: 4px; }
+main p { color: var(--soft); }
+.failed h2 { color: var(--red); }
+.bar { height: 4px; border-radius: 2px; background: var(--raise); overflow: hidden; margin: 6px 24px 16px; visibility: hidden; flex: none; }
+.busy .bar, .done .bar { visibility: visible; }
+.bar i { display: block; height: 100%; width: 0; background: var(--blue); border-radius: 2px; transition: width .2s; }
+.waiting .bar i { width: 30%; animation: slide 1.3s ease-in-out infinite; }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+@media (prefers-reduced-motion: reduce) { .waiting .bar i { animation: none; } }
+button { font: 500 14px/20px Geist, system-ui, sans-serif; margin: 0 24px; height: 40px; flex: none; border: 0; border-radius: 6px; background: var(--ink); color: #0a0a0a; }
+button:hover, button:active { background: #ccc; }
+button:disabled { color: #707070; background: var(--raise); }
+button:focus { outline: 0; }
+.keys button:focus { outline: 2px solid var(--blue); outline-offset: 2px; }
+footer { color: var(--faint); font-size: 12px; line-height: 16px; margin: auto; padding: 0 24px; text-align: center; }
+</style>
+<body>
+<header><img id="icon" alt=""><div><h1 id="name"></h1><p id="subtitle"></p></div></header>
+<main aria-live="polite"><h2 id="headline"></h2><p id="message"></p></main>
+<div class="bar" role="progressbar" aria-label="Install progress"><i id="fill"></i></div>
+<button id="button" autofocus></button>
+<footer id="footer"></footer>
+<script>
+const $ = id => document.getElementById(id);
+function render(s) {
+  for (const k of ["name", "subtitle", "headline", "message", "button", "footer"]) $(k).textContent = s[k];
+  document.body.className = [s.busy && "busy", s.failed && "failed", s.done && "done", s.busy && s.percent < 0 && "waiting"].filter(Boolean).join(" ");
+  $("fill").style.width = s.percent >= 0 ? s.percent + "%" : "";
+  $("button").disabled = s.busy;
+}
+$("button").onclick = () => window.pressButton();
+document.onkeydown = () => document.documentElement.classList.add("keys"); // the ring is for people who use the keyboard
+document.oncontextmenu = e => e.preventDefault();
+</script>

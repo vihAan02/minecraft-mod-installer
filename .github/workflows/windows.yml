@@ -1,0 +1,54 @@
+# Tries the newest Windows installer on a real Windows: takes pictures of its
+# window, and presses Install once. Start it by hand on the Actions page.
+name: Try on Windows
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Get the newest installer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release download --pattern '*-installer.exe' --output installer.exe
+      - name: Install
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          New-Item -ItemType Directory pictures, mc | Out-Null
+          # What the launcher leaves behind once it has been opened.
+          Set-Content mc\launcher_profiles.json '{"profiles":{},"settings":{},"version":3}'
+          function Picture($name) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $p = [System.Drawing.Bitmap]::new($b.Width, $b.Height)
+            [System.Drawing.Graphics]::FromImage($p).CopyFromScreen(0, 0, 0, 0, $b.Size)
+            $p.Save("$PWD\pictures\$name.png")
+          }
+          $app = Start-Process .\installer.exe -ArgumentList '-minecraft-dir', "$PWD\mc" -PassThru
+          Start-Sleep 12
+          Picture ready
+          if ($app.HasExited) { throw "The installer closed by itself: $($app.ExitCode)" }
+          (New-Object -ComObject WScript.Shell).AppActivate($app.Id) | Out-Null
+          [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+          Start-Sleep -Milliseconds 1500
+          Picture installing
+          Start-Sleep 60
+          Picture done
+          $app.Kill()
+          Get-ChildItem mc -Recurse -File | ForEach-Object { '{0,10} {1}' -f $_.Length, (Resolve-Path -Relative $_.FullName) } | Tee-Object pictures\files.txt
+          $jars = @(Get-ChildItem mc -Recurse -Filter *.jar).Count
+          if ($jars -lt 1) { throw 'No mods were installed.' }
+          "$jars jars"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: pictures

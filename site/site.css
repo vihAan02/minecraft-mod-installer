@@ -1,0 +1,67 @@
+/* The dashboard's font, colors and shapes, from minecraft-dashboard/web/src/app.css.
+   Geist is under the SIL Open Font License, in OFL-Geist.txt. */
+@font-face { font-family: Geist; src: url(/geist.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+:root {
+  color-scheme: dark;
+  --bg: #000; --card: #0a0a0a; --hover: #1f1f1f; --line: #2a2a2a;
+  --ink: #ededed; --soft: #a1a1a1; --faint: #878787; --blue: #52a8ff;
+}
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 Geist, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p, ul, ol { margin: 0; padding: 0; font-size: inherit; }
+h1, h2, b { font-weight: 500; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.soft { color: var(--soft); }
+
+.top { height: 64px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; padding: 0 24px; } .top img { border-radius: 4px; }
+main { max-width: 760px; margin: 0 auto; padding: 24px; display: grid; gap: 16px; }
+
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.card > h2 { padding: 17px 20px; border-bottom: 1px solid var(--line); }
+.card > footer { padding: 14px 20px; border-top: 1px solid var(--line); color: var(--soft); background: var(--bg); }
+.hero { padding: 36px 20px; display: grid; gap: 12px; }
+h1 { font-size: 32px; line-height: 40px; font-weight: 600; letter-spacing: -.04em; } .hero p { max-width: 52ch; }
+nav { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.btn { font-weight: 500; line-height: 20px; color: #0a0a0a; background: var(--ink); border-radius: 6px; height: 40px; padding: 0 16px; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; white-space: nowrap; }
+.btn:hover { background: #ccc; }
+
+.body { padding: 16px 20px; } .body b { color: var(--ink); }
+
+.need { list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); } .need li { padding: 16px 20px; border-left: 1px solid var(--line); } .need li:first-child { border: 0; } .need span { display: block; color: var(--soft); font-size: 13px; }
+
+/* The guide. Which half shows depends on the radio buttons, so it needs no JavaScript. */
+.guide { position: relative; } .guide > h2 { min-height: 56px; }
+.guide > input { position: absolute; opacity: 0; right: 40px; top: 20px; width: 1px; height: 1px; margin: 0; }
+.seg { position: absolute; top: 10px; right: 20px; display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; }
+.seg label { line-height: 30px; padding: 0 12px; border-radius: 4px; color: var(--soft); font-weight: 500; cursor: pointer; } .seg label:hover { color: var(--ink); }
+#on-windows:checked ~ .seg [for=on-windows], #on-mac:checked ~ .seg [for=on-mac] { background: #1a1a1a; color: var(--ink); }
+.guide > input:focus-visible ~ .seg { outline: 2px solid var(--blue); outline-offset: 2px; }
+#on-windows:checked ~ .for-mac, #on-mac:checked ~ .for-windows { display: none; }
+.guide footer { padding: 14px 20px; border-top: 1px solid var(--line); color: var(--soft); background: var(--bg); }
+.steps { list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 28px 20px; padding: 20px; }
+.steps h3 { margin: 14px 0 4px; font-size: 14px; font-weight: 500; display: flex; align-items: center; gap: 8px; } .steps p { color: var(--soft); } .steps p b { color: var(--ink); }
+.n { width: 20px; height: 20px; border-radius: 50%; background: #0d2f5c; color: var(--blue); font-size: 12px; line-height: 20px; text-align: center; flex: none; }
+
+/* Small drawings of what is on the screen. The blue ring is what to press. */
+.pic { height: 200px; display: grid; place-items: center; padding: 16px; border: 1px solid var(--line); border-radius: 6px; background: #000 radial-gradient(#222 1px, transparent 1px) 0 0 / 14px 14px; overflow: hidden; font-size: 12px; line-height: 16px; }
+.pic .hit { outline: 2px solid var(--blue); outline-offset: 2px; }
+.win { width: 100%; max-width: 270px; background: #111; border: 1px solid #333; border-radius: 8px; overflow: hidden; }
+.win .bar { height: 26px; padding: 0 10px; display: flex; align-items: center; gap: 5px; border-bottom: 1px solid var(--line); color: var(--soft); font-size: 11px; } .win .bar i { width: 8px; height: 8px; border-radius: 50%; background: #ff5f57; } .win .bar i + i { background: #febc2e; } .win .bar i + i + i { background: #444; } .win .bar i + span { margin-left: 5px; } .pc .bar i { display: none; }
+.win strong { font-weight: 600; font-size: 13px; line-height: 18px; } .win em { display: block; height: 5px; border-radius: 3px; background: #333; margin-top: 7px; } .win em.short { width: 62%; }
+.win u { text-decoration: none; font-weight: 500; text-align: center; border-radius: 5px; padding: 5px 10px; background: #2a2a2a; white-space: nowrap; }
+.win img { width: 22px; height: 22px; border-radius: 4px; flex: none; }
+.win .in { padding: 12px 14px 14px; } .app { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); } .win .go { display: block; margin-top: 14px; background: var(--ink); color: #0a0a0a; }
+.file { display: flex; align-items: center; gap: 10px; margin: 16px; padding: 10px; border-radius: 6px; background: #1a1a1a; } .file img { width: 28px; height: 28px; } .file small { display: block; color: var(--blue); font-size: 11px; }
+.smart { background: #0b5cad; border-color: #0b5cad; border-radius: 2px; padding: 16px; color: #fff; } .smart em { background: #5c97d1; } .smart .more { display: inline-block; margin-top: 12px; text-decoration: underline; border-radius: 2px; } .smart .ends { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; } .smart u { background: #0b5cad; border: 1px solid #fff; border-radius: 0; } .smart .hit { outline-color: #fff; }
+.disk { padding: 18px; display: grid; justify-items: center; } .disk span { display: grid; justify-items: center; gap: 8px; padding: 10px 14px; border-radius: 6px; } .disk img { width: 44px; height: 44px; border-radius: 8px; }
+.ask { max-width: 210px; border-radius: 14px; padding: 16px; display: grid; background: #1c1c1e; text-align: center; } .ask em { width: 100%; } .ask em.short { justify-self: center; } .ask u { margin-top: 10px; } .ask em + u { margin-top: 14px; } .ask .hit { background: #0a64d8; color: #fff; }
+.line { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; } .line span { color: var(--soft); font-size: 11px; line-height: 14px; }
+.scene { height: 74px; background: linear-gradient(#27506e 0 52%, #5fa54a 52% 64%, #4c8a3b 64% 70%, #6b4a2f 70%); } .dock { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; } .dock span { display: flex; align-items: center; gap: 8px; } .win .play { background: #1a7f37; color: #fff; font-weight: 600; padding: 8px 24px; border-radius: 3px; }
+.legal { color: var(--faint); font-size: 12px; text-align: center; padding: 8px 0; }
+
+@media (max-width: 600px) {
+  .top { height: 56px; padding: 0 16px; } main { padding: 16px; }
+  .hero { padding: 24px 16px; } .btn { flex: 1 1 100%; height: 44px; }
+  .need { grid-template-columns: 1fr; } .need li { padding: 12px 16px; border-left: 0; border-top: 1px solid var(--line); } .steps { grid-template-columns: 1fr; padding: 16px; }
+  .card > h2, .card > footer, .guide footer, .body { padding-left: 16px; padding-right: 16px; } .seg { right: 16px; }
+}
