@@ -39,6 +39,8 @@ type Result struct {
 	Downloaded int
 	Kept       int
 	Removed    int
+	Settings   int // files and folders of mod settings from the usual game
+	Unsettled  int // the ones that couldn't be read or copied
 }
 
 // GameDir is the pack's own folder, away from the friend's worlds and mods.
@@ -52,6 +54,8 @@ type state struct {
 	Version string            `json:"version"`
 	Files   map[string]string `json:"files"`
 	Server  string            `json:"server,omitempty"` // the address in the multiplayer list
+	Mods    []string          `json:"mods"`             // the ids of mods whose settings were brought over, if there were any
+	Retry   []string          `json:"retry,omitempty"`  // settings to try once more, as long as the game hasn't started
 }
 
 func statePath(gameDir string) string { return filepath.Join(gameDir, ".installer", "state.json") }
@@ -88,6 +92,12 @@ func KeptPack(minecraftDir string, p *pack.Pack) []byte {
 // InstalledVersion is the pack version already on this computer, or "".
 func InstalledVersion(minecraftDir string, p *pack.Pack) string {
 	return readState(GameDir(minecraftDir, p)).Version
+}
+
+// Unsettled says whether there are settings that another run could still bring.
+func Unsettled(minecraftDir string, p *pack.Pack) bool {
+	gameDir := GameDir(minecraftDir, p)
+	return len(readState(gameDir).Retry) > 0 && !playedSince(gameDir)
 }
 
 // Intact says whether everything this pack needs is in place, so that nobody
@@ -203,12 +213,32 @@ func Run(ctx context.Context, p *pack.Pack, opt Options) (Result, error) {
 	}
 	res.Downloaded = len(needed)
 
-	report("Putting the mods in place", 1, 1)
 	overrides, err := readOverrides(p.Overrides)
 	if err != nil {
 		return res, err
 	}
-	next := state{Version: p.VersionID, Files: map[string]string{}, Server: p.Server.Address}
+	jars := make([]jarFile, 0, len(p.ClientFiles)+len(overrides))
+	for _, f := range p.ClientFiles {
+		file := staged[f.Path]
+		if file == "" {
+			file = filepath.Join(res.GameDir, filepath.FromSlash(f.Path))
+		}
+		jars = append(jars, jarFile{f.Path, func() ([]byte, error) { return os.ReadFile(file) }})
+	}
+	for name, body := range overrides {
+		if strings.HasPrefix(name, "mods/") {
+			jars = append(jars, jarFile{name, func() ([]byte, error) { return body, nil }})
+		}
+	}
+	report("Bringing over your mod settings", 1, 1)
+	settings, err := carrySettings(ctx, opt.MinecraftDir, res.GameDir, staging, jars, old)
+	if err != nil {
+		return res, err
+	}
+	res.Settings, res.Unsettled = settings.carried, len(settings.left)
+
+	report("Putting the mods in place", 1, 1)
+	next := state{Version: p.VersionID, Files: map[string]string{}, Server: p.Server.Address, Mods: settings.mods, Retry: settings.left}
 	for _, f := range p.ClientFiles {
 		next.Files[f.Path] = f.Hashes.SHA512
 	}
@@ -218,7 +248,7 @@ func Run(ctx context.Context, p *pack.Pack, opt Options) (Result, error) {
 
 	// Until the swap is finished, the state lists both the old and the new
 	// files, so a run that is cut short can still be cleaned up by the next one.
-	both := state{Version: old.Version, Files: map[string]string{}, Server: old.Server}
+	both := state{Version: old.Version, Files: map[string]string{}, Server: old.Server, Mods: settings.mods, Retry: settings.left}
 	for name, sum := range next.Files {
 		both.Files[name] = sum
 	}

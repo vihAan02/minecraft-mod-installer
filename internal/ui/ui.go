@@ -63,6 +63,7 @@ type Controller struct {
 	state  State
 	next   func() // what the button does now
 	cancel context.CancelFunc
+	asked  bool // whether to try the settings again
 }
 
 const launcherButton = "Open the Minecraft Launcher"
@@ -106,11 +107,15 @@ func (c *Controller) look() {
 		found := c.opt.Newest(ctx)
 		installed := install.InstalledVersion(c.opt.Install.MinecraftDir, found.Pack)
 		intact := installed == found.Pack.VersionID && install.Intact(c.opt.Install.MinecraftDir, found.Pack)
+		unsettled := intact && !found.NeedsNewer && install.Unsettled(c.opt.Install.MinecraftDir, found.Pack)
 		if ctx.Err() != nil {
 			return
 		}
 		c.mu.Lock()
 		c.offer(found, installed, intact)
+		if unsettled {
+			c.missing()
+		}
 		c.mu.Unlock()
 		c.onChange()
 	}()
@@ -188,8 +193,8 @@ func (c *Controller) install() {
 	go func() {
 		opt := c.opt.Install
 		opt.OnProgress = c.progress
-		_, err := install.Run(ctx, p, opt)
-		c.finish(err)
+		res, err := install.Run(ctx, p, opt)
+		c.finish(res, err)
 	}()
 }
 
@@ -246,11 +251,23 @@ func (c *Controller) progress(p install.Progress) {
 	}
 }
 
-func (c *Controller) finish(err error) {
+// missing offers another try for the settings that couldn't be copied. That is
+// only before the game starts, and only once, so that nobody is stuck here.
+func (c *Controller) missing() {
+	c.asked = true
+	c.state.Percent = -1
+	c.state.Headline = "Some settings are missing"
+	c.state.Message = "The pack is installed, but some mod settings from your usual game couldn't be copied. Try again before you play. If that doesn't help, the mods start with fresh settings."
+	c.state.Button, c.next = "Try again", c.install
+}
+
+func (c *Controller) finish(res install.Result, err error) {
 	c.mu.Lock()
 	c.state.Busy = false
 	var problem *install.Problem
 	switch {
+	case err == nil && res.Unsettled > 0 && !c.asked:
+		c.missing()
 	case err == nil:
 		c.state.Done, c.state.Percent = true, 100
 		c.state.Headline = "All set"

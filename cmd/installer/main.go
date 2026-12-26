@@ -64,5 +64,8 @@ func main() {
 		}
 		os.Exit(1)
 	}
-	fmt.Printf("Done: %d downloaded, %d already there, %d removed\n%s\n", res.Downloaded, res.Kept, res.Removed, res.GameDir)
+	fmt.Printf("Done: %d downloaded, %d already there, %d removed, %d mod settings brought over\n%s\n", res.Downloaded, res.Kept, res.Removed, res.Settings, res.GameDir)
+	if res.Unsettled > 0 {
+		fmt.Printf("%d mod settings couldn't be copied. Run this again before you play to give them another try.\n", res.Unsettled)
+	}
 }

@@ -26,6 +26,10 @@ jobs:
           New-Item -ItemType Directory pictures, mc | Out-Null
           # What the launcher leaves behind once it has been opened.
           Set-Content mc\launcher_profiles.json '{"profiles":{},"settings":{},"version":3}'
+          # Settings of a mod in the pack, and of one that isn't.
+          New-Item -ItemType Directory mc\config | Out-Null
+          Set-Content mc\config\sodium-options.json '{"mine":true}'
+          Set-Content mc\config\not-in-the-pack.json '{}'
           function Picture($name) {
             $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
             $p = [System.Drawing.Bitmap]::new($b.Width, $b.Height)
@@ -47,6 +51,9 @@ jobs:
           $jars = @(Get-ChildItem mc -Recurse -Filter *.jar).Count
           if ($jars -lt 1) { throw 'No mods were installed.' }
           "$jars jars"
+          $config = (Get-Item mc\modpacks\*).FullName + '\config'
+          if ((Get-Content $config\sodium-options.json) -ne '{"mine":true}') { throw 'The settings of a mod did not come along.' }
+          if (Test-Path $config\not-in-the-pack.json) { throw 'Settings of another mod came along.' }
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -78,5 +85,11 @@ jobs:
         run: |
           mkdir mc
           echo '{"profiles":{},"settings":{},"version":3}' >mc/launcher_profiles.json
+          # Settings of a mod in the pack, and of one that isn't.
+          mkdir mc/config
+          echo '{"mine":true}' >mc/config/sodium-options.json
+          echo '{}' >mc/config/not-in-the-pack.json
           "$APP"/Contents/MacOS/* -headless -minecraft-dir "$PWD/mc"
           test "$(find mc -name '*.jar' | wc -l)" -gt 1
+          cmp mc/config/sodium-options.json mc/modpacks/*/config/sodium-options.json
+          test ! -e mc/modpacks/*/config/not-in-the-pack.json

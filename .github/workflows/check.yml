@@ -1,0 +1,79 @@
+# Tries a change to the installer on a real Windows and a real Mac, before
+# friends can get it.
+name: Check
+
+on:
+  pull_request:
+    paths-ignore: ["site/**", "README.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The dashboard changes the mod list without the Fabric profile, and the
+  # build command that gets it doesn't run on Windows.
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Get the Fabric profile that fits the mod list
+        run: go run ./cmd/build -profile
+      - uses: actions/upload-artifact@v7
+        with:
+          name: profile
+          path: pack/fabric-profile.json
+          retention-days: 1
+
+  try:
+    needs: profile
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v8
+        with:
+          name: profile
+          path: pack
+      - name: Test
+        run: |
+          go vet ./cmd/installer ./internal/... ./pack
+          go test ./internal/... ./pack
+      - name: Install the real mods, with settings from before
+        run: |
+          mkdir -p mc/config/voicechat
+          echo '{"profiles":{},"settings":{},"version":3}' >mc/launcher_profiles.json
+          echo 'mine' >mc/config/sodium-options.json
+          echo 'mine' >mc/config/xaerominimap.txt
+          echo 'mine' >mc/config/yacl.json5
+          echo 'mine' >mc/config/voicechat/voicechat-client.properties
+          echo 'other' >mc/config/not-in-the-pack.json
+          go run ./cmd/installer -headless -minecraft-dir "$PWD/mc"
+          game=$(ls -d mc/modpacks/*)
+          test "$(ls "$game"/mods/*.jar | wc -l)" -gt 1
+          test ! -e "$game/config/not-in-the-pack.json"
+          for f in sodium-options.json xaerominimap.txt yacl.json5 voicechat/voicechat-client.properties; do
+            cmp "mc/config/$f" "$game/config/$f"
+          done
