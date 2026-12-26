@@ -39,6 +39,7 @@ type Result struct {
 	Downloaded int
 	Kept       int
 	Removed    int
+	Settings   int // files and folders of mod settings from the usual game
 }
 
 // GameDir is the pack's own folder, away from the friend's worlds and mods.
@@ -52,6 +53,7 @@ type state struct {
 	Version string            `json:"version"`
 	Files   map[string]string `json:"files"`
 	Server  string            `json:"server,omitempty"` // the address in the multiplayer list
+	Mods    []string          `json:"mods,omitempty"`   // the ids of mods whose settings were brought over, if there were any
 }
 
 func statePath(gameDir string) string { return filepath.Join(gameDir, ".installer", "state.json") }
@@ -203,12 +205,32 @@ func Run(ctx context.Context, p *pack.Pack, opt Options) (Result, error) {
 	}
 	res.Downloaded = len(needed)
 
-	report("Putting the mods in place", 1, 1)
 	overrides, err := readOverrides(p.Overrides)
 	if err != nil {
 		return res, err
 	}
-	next := state{Version: p.VersionID, Files: map[string]string{}, Server: p.Server.Address}
+	jars := make([]jarFile, 0, len(p.ClientFiles)+len(overrides))
+	for _, f := range p.ClientFiles {
+		file := staged[f.Path]
+		if file == "" {
+			file = filepath.Join(res.GameDir, filepath.FromSlash(f.Path))
+		}
+		jars = append(jars, jarFile{f.Path, func() ([]byte, error) { return os.ReadFile(file) }})
+	}
+	for name, body := range overrides {
+		if strings.HasPrefix(name, "mods/") {
+			jars = append(jars, jarFile{name, func() ([]byte, error) { return body, nil }})
+		}
+	}
+	report("Bringing over your mod settings", 1, 1)
+	mods, carried, err := carrySettings(opt.MinecraftDir, res.GameDir, staging, jars, old)
+	if err != nil {
+		return res, explain(err)
+	}
+	res.Settings = carried
+
+	report("Putting the mods in place", 1, 1)
+	next := state{Version: p.VersionID, Files: map[string]string{}, Server: p.Server.Address, Mods: mods}
 	for _, f := range p.ClientFiles {
 		next.Files[f.Path] = f.Hashes.SHA512
 	}
@@ -218,7 +240,7 @@ func Run(ctx context.Context, p *pack.Pack, opt Options) (Result, error) {
 
 	// Until the swap is finished, the state lists both the old and the new
 	// files, so a run that is cut short can still be cleaned up by the next one.
-	both := state{Version: old.Version, Files: map[string]string{}, Server: old.Server}
+	both := state{Version: old.Version, Files: map[string]string{}, Server: old.Server, Mods: mods}
 	for name, sum := range next.Files {
 		both.Files[name] = sum
 	}

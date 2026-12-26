@@ -331,14 +331,22 @@ func TestClosingTheWindowMidway(t *testing.T) {
 	s, dir := newSite(t), newMinecraft(t)
 	p := s.pack("1", "0.20.1", map[string]string{"a.jar": "mod a", "b.jar": "mod b"}, nil)
 	ctx, cancel := context.WithCancel(context.Background())
-	s.hook = func(w http.ResponseWriter, r *http.Request) bool { cancel(); <-r.Context().Done(); return true }
+	var open atomic.Bool
+	s.hook = func(w http.ResponseWriter, r *http.Request) bool {
+		if open.Load() {
+			return false
+		}
+		cancel()
+		<-r.Context().Done()
+		return true
+	}
 	if _, err := Run(ctx, p, Options{MinecraftDir: dir}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v", err)
 	}
 	if get(t, filepath.Join(dir, "launcher_profiles.json")) != launcherFile {
 		t.Error("the launcher's list changed")
 	}
-	s.hook = nil
+	open.Store(true)
 	if _, err := run(p, dir); err != nil {
 		t.Fatalf("the next run failed: %v", err)
 	}

@@ -1,0 +1,52 @@
+# Tries a change to the installer on a real Windows and a real Mac, before
+# friends can get it.
+name: Check
+
+on:
+  pull_request:
+    paths-ignore: ["site/**", "README.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Test
+        run: |
+          go vet ./cmd/installer ./internal/... ./pack
+          go test ./internal/... ./pack
+      - name: Install the real mods, with settings from before
+        run: |
+          mkdir -p mc/config/voicechat
+          echo '{"profiles":{},"settings":{},"version":3}' >mc/launcher_profiles.json
+          echo 'mine' >mc/config/sodium-options.json
+          echo 'mine' >mc/config/xaerominimap.txt
+          echo 'mine' >mc/config/yacl.json5
+          echo 'mine' >mc/config/voicechat/voicechat-client.properties
+          echo 'other' >mc/config/not-in-the-pack.json
+          go run ./cmd/installer -headless -minecraft-dir "$PWD/mc"
+          game=$(ls -d mc/modpacks/*)
+          test "$(ls "$game"/mods/*.jar | wc -l)" -gt 1
+          rm mc/config/not-in-the-pack.json
+          diff -r mc/config "$game/config"

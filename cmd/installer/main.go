@@ -64,5 +64,5 @@ func main() {
 		}
 		os.Exit(1)
 	}
-	fmt.Printf("Done: %d downloaded, %d already there, %d removed\n%s\n", res.Downloaded, res.Kept, res.Removed, res.GameDir)
+	fmt.Printf("Done: %d downloaded, %d already there, %d removed, %d mod settings brought over\n%s\n", res.Downloaded, res.Kept, res.Removed, res.Settings, res.GameDir)
 }
