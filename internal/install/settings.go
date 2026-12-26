@@ -3,6 +3,7 @@ package install
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -26,9 +27,12 @@ import (
 // config folder are compared with what the mods say about themselves: their
 // ids, and the file names that are written in their code.
 
-// maxSetting is far more than any settings file needs. What is bigger is
-// something else, such as a cache.
-const maxSetting = 32 << 20
+// maxSetting is far more than any settings file needs, and maxTogether than a
+// folder of them. What is bigger is something else, such as a cache.
+const (
+	maxSetting  = 32 << 20
+	maxTogether = 64 << 20
+)
 
 // jarFile is a mod of the pack, wherever it is by now.
 type jarFile struct {
@@ -39,8 +43,9 @@ type jarFile struct {
 // carrySettings brings over the settings of the mods that are new here, and
 // says which mods have had their turn, new and old. A setting that is there
 // already stays as it is, and the usual game's folder is only read. What can't
-// be read is left out, because the mods work without it.
-func carrySettings(minecraftDir, gameDir, work string, jars []jarFile, old state) (ids []string, carried int, err error) {
+// be read or copied is left out, because the mods work without it. Only the
+// end of ctx is an error.
+func carrySettings(ctx context.Context, minecraftDir, gameDir, work string, jars []jarFile, old state) (ids []string, carried int, err error) {
 	from, to := filepath.Join(minecraftDir, "config"), filepath.Join(gameDir, "config")
 	var left []fs.DirEntry
 	entries, _ := os.ReadDir(from)
@@ -49,21 +54,23 @@ func carrySettings(minecraftDir, gameDir, work string, jars []jarFile, old state
 			left = append(left, e)
 		}
 	}
-	ids = slices.Clone(old.Mods)
+	// Installers from before this feature didn't write the ids down.
+	had, unlisted := old.Mods, old.Mods == nil && old.Version != ""
+	if unlisted {
+		had = modsHere(gameDir, old)
+	}
+	ids = slices.Clone(had)
 	for _, jar := range jars {
 		body, err := jar.read()
 		if err != nil {
 			continue
 		}
 		m := readMod(body)
-		if len(m.ids) == 0 {
-			continue
-		}
-		// Installers before this one didn't write the ids down.
+		ids = append(ids, m.own...)
+		// A damaged jar can't say what it is, but its name was written down.
 		_, there := old.Files[jar.path]
-		here := slices.Contains(old.Mods, m.ids[0]) || old.Version != "" && old.Mods == nil && there
-		ids = append(ids, m.ids[0])
-		if here || len(left) == 0 {
+		here := unlisted && there || slices.ContainsFunc(m.own, func(id string) bool { return slices.Contains(had, id) })
+		if len(m.own) == 0 || here || len(left) == 0 {
 			continue
 		}
 		var rest []fs.DirEntry
@@ -71,14 +78,11 @@ func carrySettings(minecraftDir, gameDir, work string, jars []jarFile, old state
 		for _, e := range left {
 			if !m.owns(e.Name()) && !texts.name(e.Name(), e.IsDir()) {
 				rest = append(rest, e)
-				continue
-			}
-			ok, err := carry(filepath.Join(from, e.Name()), filepath.Join(to, e.Name()), work)
-			if err != nil {
-				return nil, carried, err
-			}
-			if ok {
+			} else if carry(ctx, filepath.Join(from, e.Name()), filepath.Join(to, e.Name()), work) {
 				carried++
+			}
+			if ctx.Err() != nil {
+				return nil, carried, ctx.Err()
 			}
 		}
 		left = rest
@@ -87,22 +91,43 @@ func carrySettings(minecraftDir, gameDir, work string, jars []jarFile, old state
 	return slices.Compact(ids), carried, nil
 }
 
-// carry copies a file or a folder. It's put together beside its place first,
-// so that a run that is cut short never leaves half of a mod's settings.
-func carry(from, to, work string) (bool, error) {
+// modsHere has the ids of the mods that an earlier installer put here, read
+// from their jars.
+func modsHere(gameDir string, old state) (ids []string) {
+	for name := range old.Files {
+		if !strings.HasPrefix(name, "mods/") || !filepath.IsLocal(filepath.FromSlash(name)) {
+			continue
+		}
+		if body, err := os.ReadFile(filepath.Join(gameDir, filepath.FromSlash(name))); err == nil {
+			ids = append(ids, readMod(body).own...)
+		}
+	}
+	return ids
+}
+
+// carry copies a file or a folder, and says whether it did. It's put together
+// beside its place first, so that a run that is cut short never leaves half of
+// a mod's settings.
+func carry(ctx context.Context, from, to, work string) bool {
 	tmp, err := os.MkdirTemp(work, "download-")
 	if err != nil {
-		return false, err
+		return false
 	}
 	defer os.RemoveAll(tmp)
-	fresh, any := filepath.Join(tmp, "new"), false
+	fresh, together := filepath.Join(tmp, "new"), int64(0)
 	err = filepath.WalkDir(from, func(name string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil || !d.Type().IsRegular() {
 			return nil
 		}
 		info, err := d.Info()
 		if err != nil || info.Size() > maxSetting {
 			return nil
+		}
+		if together += info.Size(); together > maxTogether {
+			return errors.New("this is more than settings")
 		}
 		body, err := os.ReadFile(name)
 		if err != nil {
@@ -116,21 +141,18 @@ func carry(from, to, work string) (bool, error) {
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 			return err
 		}
-		any = true
 		return os.WriteFile(file, body, info.Mode().Perm()|0o600)
 	})
-	if err != nil || !any {
-		return false, err
+	if err != nil || os.MkdirAll(filepath.Dir(to), 0o755) != nil {
+		return false
 	}
-	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
-		return false, err
-	}
-	return true, os.Rename(fresh, to)
+	return os.Rename(fresh, to) == nil // there's nothing to rename when nothing was copied
 }
 
 // mod is what a jar says about itself, and about the jars inside it.
 type mod struct {
-	ids  []string // its own first
+	own  []string // its id, and the ids it had before or stands in for
+	ids  []string // those, and the ids of the jars inside it
 	jars []*zip.Reader
 }
 
@@ -154,7 +176,11 @@ func (m *mod) add(jar []byte, depth int) {
 	if b := inside(z, "fabric.mod.json"); json.Unmarshal(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), &about) != nil || about.ID == "" {
 		return
 	}
-	m.ids = append(append(m.ids, about.ID), about.Provides...)
+	ids := append([]string{about.ID}, about.Provides...)
+	if depth == 0 {
+		m.own = ids
+	}
+	m.ids = append(m.ids, ids...)
 	if depth < 4 {
 		for _, j := range about.Jars {
 			m.add(inside(z, j.File), depth+1)
@@ -198,7 +224,10 @@ func startsWithID(name, id string) bool {
 	return letters > 1 && (at == len(name) || !word(name[at]))
 }
 
-// texts are the texts in a mod's code that could name its settings.
+// texts are the texts in a mod's code that could name its settings. A folder's
+// name can be any word, also the id of another mod that this one looks out for.
+// So it only counts between quotes, in a class that has to do with the config
+// folder.
 type texts struct{ files, folders map[string]bool }
 
 func (t texts) name(entry string, folder bool) bool {
@@ -211,14 +240,22 @@ func (m mod) texts() texts {
 	for _, z := range m.jars {
 		for _, f := range z.File {
 			if strings.HasSuffix(f.Name, ".class") {
-				eachText(inside(z, f.Name), t.add)
+				all, quoted := classTexts(inside(z, f.Name))
+				config := slices.ContainsFunc(all, aboutConfig)
+				for i, s := range all {
+					t.add(s, config && quoted[i])
+				}
 			}
 		}
 	}
 	return t
 }
 
-func (t texts) add(s string) {
+func aboutConfig(s string) bool {
+	return s == "config" || strings.HasPrefix(s, "getConfigDir") || strings.HasPrefix(strings.TrimPrefix(s, "./"), "config/")
+}
+
+func (t texts) add(s string, folder bool) {
 	if len(s) > 200 {
 		return
 	}
@@ -226,30 +263,38 @@ func (t texts) add(s string) {
 	if _, after, ok := strings.Cut(s, "config/"); ok {
 		s = after
 	}
-	first, _, _ := strings.Cut(strings.TrimPrefix(s, "/"), "/")
-	t.folders[first] = true
+	if first, _, _ := strings.Cut(strings.TrimPrefix(s, "/"), "/"); folder {
+		t.folders[first] = true
+	}
 	if last := path.Base(s); path.Ext(last) != "" {
 		t.files[last] = true
 	}
 }
 
-// eachText goes through the texts in a compiled class. They are in a list at
-// its start, where every entry begins with its kind.
-func eachText(class []byte, f func(string)) {
+// classTexts are the texts in a compiled class, and which of them stood between
+// quotes in its code. The others are names of its parts, or in its annotations.
+// They are in a list at its start, where every entry begins with its kind.
+func classTexts(class []byte) (all []string, quoted []bool) {
 	if len(class) < 10 || binary.BigEndian.Uint32(class) != 0xcafebabe {
-		return
+		return nil, nil
 	}
 	n, at := int(binary.BigEndian.Uint16(class[8:])), 10
+	all, quoted = make([]string, n), make([]bool, n)
 	for i := 1; i < n && at+3 <= len(class); i++ {
 		switch class[at] {
 		case 1:
 			end := at + 3 + int(binary.BigEndian.Uint16(class[at+1:]))
 			if end > len(class) {
-				return
+				return all, quoted
 			}
-			f(string(class[at+3 : end]))
+			all[i] = string(class[at+3 : end])
 			at = end
-		case 7, 8, 16, 19, 20:
+		case 8: // says which text is between quotes
+			if text := int(binary.BigEndian.Uint16(class[at+1:])); text < n {
+				quoted[text] = true
+			}
+			at += 3
+		case 7, 16, 19, 20:
 			at += 3
 		case 15:
 			at += 4
@@ -259,7 +304,8 @@ func eachText(class []byte, f func(string)) {
 			at += 9
 			i++
 		default:
-			return
+			return all, quoted
 		}
 	}
+	return all, quoted
 }

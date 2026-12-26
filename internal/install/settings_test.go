@@ -3,7 +3,9 @@ package install
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/binary"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -14,15 +16,19 @@ import (
 	"testing/fstest"
 )
 
-// class is the start of a compiled class with these texts in it.
+// class is the start of a compiled class with these texts in it, all of them
+// between quotes except the ones that end in ().
 func class(texts ...string) string {
 	b := []byte{0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 65}
-	b = binary.BigEndian.AppendUint16(b, uint16(len(texts)+4))
+	b = binary.BigEndian.AppendUint16(b, uint16(2*len(texts)+3))
 	b = append(b, 5, 0, 0, 0, 0, 0, 0, 0, 9) // a long number, which counts double
-	b = append(b, 8, 0, 4)
-	for _, s := range texts {
-		b = binary.BigEndian.AppendUint16(append(b, 1), uint16(len(s)))
-		b = append(b, s...)
+	for i, s := range texts {
+		name, isName := strings.CutSuffix(s, "()")
+		if b = append(b, 8, 0, byte(2*i+4)); isName {
+			b[len(b)-3] = 7
+		}
+		b = binary.BigEndian.AppendUint16(append(b, 1), uint16(len(name)))
+		b = append(b, name...)
 	}
 	return string(b)
 }
@@ -170,6 +176,110 @@ func TestSettingsAfterAnOlderInstaller(t *testing.T) {
 	}
 }
 
+// Most jars have the mod's version in their name, so it changes with an update.
+func TestSettingsAfterAnOlderInstallerAndAnUpdate(t *testing.T) {
+	s, dir := newSite(t), newMinecraft(t)
+	p := s.pack("1", "0.20.1", map[string]string{"one-1.jar": modJar(t, `{"id":"one"}`, nil)}, nil)
+	if _, err := run(p, dir); err != nil {
+		t.Fatal(err)
+	}
+	game := GameDir(dir, p)
+	old := readState(game)
+	old.Mods = nil
+	if err := old.write(game); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(dir, "config", "one.json"), "old")
+	next := s.pack("2", "0.20.1", map[string]string{"one-2.jar": modJar(t, `{"id":"one","version":"2"}`, nil)}, nil)
+	if res, err := run(next, dir); err != nil || res.Settings != 0 {
+		t.Fatalf("a mod that was here got old settings: %+v %v", res, err)
+	}
+	// And a mod with a new id says which one it had.
+	third := s.pack("3", "0.20.1", map[string]string{"uno.jar": modJar(t, `{"id":"uno","provides":["one"]}`, nil)}, nil)
+	if res, err := run(third, dir); err != nil || res.Settings != 0 {
+		t.Fatalf("a mod with a new id got old settings: %+v %v", res, err)
+	}
+}
+
+// The older installer's mods can be damaged, or never have been started.
+func TestSettingsAfterAnOlderInstallerWentWrong(t *testing.T) {
+	for version, want := range map[string]int{"1": 0, "": 1} {
+		s, dir := newSite(t), newMinecraft(t)
+		p := s.pack("1", "0.20.1", map[string]string{"one.jar": modJar(t, `{"id":"one"}`, nil)}, nil)
+		if _, err := run(p, dir); err != nil {
+			t.Fatal(err)
+		}
+		game := GameDir(dir, p)
+		old := readState(game)
+		old.Mods, old.Version = nil, version
+		if err := old.write(game); err != nil {
+			t.Fatal(err)
+		}
+		if version != "" {
+			put(t, filepath.Join(game, "mods", "one.jar"), "damaged")
+		}
+		put(t, filepath.Join(dir, "config", "one.json"), "old")
+		if res, err := run(p, dir); err != nil || res.Settings != want {
+			t.Errorf("after version %q: %+v %v, want %d settings", version, res, err, want)
+		}
+	}
+}
+
+// Mods look out for other mods, so their code has those names in it too.
+func TestSettingsOfModsThatAreOnlyNamed(t *testing.T) {
+	s, dir := newSite(t), newMinecraft(t)
+	config := filepath.Join(dir, "config")
+	put(t, filepath.Join(config, "worldedit", "schematics", "house.schem"), "x")
+	put(t, filepath.Join(config, "create", "b.txt"), "x")
+	put(t, filepath.Join(config, "unusual", "a.txt"), "mine")
+	p := s.pack("1", "0.20.1", map[string]string{"one.jar": modJar(t, `{"id":"one"}`, map[string]string{
+		"x/Others.class": class("isModLoaded", "worldedit"),
+		"x/Config.class": class("getConfigDir()", "create()", "unusual"),
+	})}, nil)
+	if _, err := run(p, dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshot(t, filepath.Join(GameDir(dir, p), "config")); !maps.Equal(got, map[string]string{"unusual/a.txt": "mine"}) {
+		t.Errorf("the pack got %v", got)
+	}
+}
+
+// The mods work without their old settings, so nothing about them may stop an
+// install.
+func TestSettingsThatCantBeCopied(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a link")
+	}
+	s, dir := newSite(t), newMinecraft(t)
+	put(t, filepath.Join(dir, "config", "one.json"), "old")
+	p := s.pack("1", "0.20.1", map[string]string{"one.jar": modJar(t, `{"id":"one"}`, nil)}, nil)
+	game := GameDir(dir, p)
+	if err := os.MkdirAll(game, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "nowhere", "at-all"), filepath.Join(game, "config")); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := run(p, dir); err != nil || res.Settings != 0 {
+		t.Fatalf("the install stopped: %+v %v", res, err)
+	}
+	if !Intact(dir, p) {
+		t.Error("the mods aren't in place")
+	}
+}
+
+func TestSettingsStopWhenTheWindowCloses(t *testing.T) {
+	dir, game, work := t.TempDir(), t.TempDir(), t.TempDir()
+	put(t, filepath.Join(dir, "config", "one.json"), "old")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	jar := modJar(t, `{"id":"one"}`, nil)
+	jars := []jarFile{{"mods/one.jar", func() ([]byte, error) { return []byte(jar), nil }}}
+	if _, n, err := carrySettings(ctx, dir, game, work, jars, state{}); !errors.Is(err, context.Canceled) || n != 0 {
+		t.Errorf("got %d, %v", n, err)
+	}
+}
+
 func TestSettingsAreNeverReplaced(t *testing.T) {
 	s, dir := newSite(t), newMinecraft(t)
 	put(t, filepath.Join(dir, "config", "one.json"), "old")
@@ -193,6 +303,12 @@ func TestSettingsThatStayBehind(t *testing.T) {
 	put(t, filepath.Join(config, "one-cache.bin"), "")
 	if err := os.Truncate(filepath.Join(config, "one-cache.bin"), maxSetting+1); err != nil {
 		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b", "c"} { // each is fine, but not all of them
+		put(t, filepath.Join(config, "one", name), "")
+		if err := os.Truncate(filepath.Join(config, "one", name), maxTogether/2-1); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if runtime.GOOS != "windows" {
 		put(t, filepath.Join(dir, "secret.txt"), "elsewhere")

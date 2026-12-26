@@ -223,9 +223,9 @@ func Run(ctx context.Context, p *pack.Pack, opt Options) (Result, error) {
 		}
 	}
 	report("Bringing over your mod settings", 1, 1)
-	mods, carried, err := carrySettings(opt.MinecraftDir, res.GameDir, staging, jars, old)
+	mods, carried, err := carrySettings(ctx, opt.MinecraftDir, res.GameDir, staging, jars, old)
 	if err != nil {
-		return res, explain(err)
+		return res, err
 	}
 	res.Settings = carried
 
