@@ -55,6 +55,19 @@ func TestBuildNumbersEachNewList(t *testing.T) {
 	}
 	var list map[string]any
 	json.Unmarshal(b, &list)
+	// The real list changes with every Install in the dashboard, so the mods
+	// here are made up. Only the versions of Minecraft and Fabric are real.
+	mod := func(name, client string) any {
+		return map[string]any{
+			"path":      "mods/" + name + ".jar",
+			"hashes":    map[string]any{"sha512": strings.Repeat("a", 128)},
+			"env":       map[string]any{"client": client, "server": "required"},
+			"downloads": []any{"https://cdn.modrinth.com/data/AAAAAAAA/versions/x/" + name + ".jar"},
+			"fileSize":  1,
+		}
+	}
+	server, one, two := mod("Server-only", "unsupported"), mod("one", "required"), mod("two", "required")
+	list["files"] = []any{server, one, two}
 	write := func() {
 		b, _ := json.Marshal(list)
 		os.WriteFile(filepath.Join(packDir, "modrinth.index.json"), b, 0o644)
@@ -74,6 +87,9 @@ func TestBuildNumbersEachNewList(t *testing.T) {
 		return l
 	}
 	first := run("1")
+	if first.Mods != 2 {
+		t.Errorf("friends get 2 of the 3 mods, and it says %d", first.Mods)
+	}
 	if again := run("1"); again.BuiltAt != first.BuiltAt {
 		t.Error("it rebuilt with nothing changed")
 	}
@@ -91,11 +107,19 @@ func TestBuildNumbersEachNewList(t *testing.T) {
 	if p, err := pack.Open(b); err != nil || p.VersionID != "1" {
 		t.Errorf("the pack friends update from is wrong: %v", err)
 	}
-	list["files"] = list["files"].([]any)[1:]
-	if l := run("2"); l.Mods != first.Mods-1 {
+	list["files"] = []any{one, two}
+	write()
+	if err := build(packDir, out, true); err != nil {
+		t.Fatal(err)
+	}
+	if first.Windows.isIn(out) {
+		t.Error("friends would update for a mod that only the server ran")
+	}
+	list["files"] = []any{server, two}
+	if l := run("2"); l.Mods != 1 {
 		t.Errorf("got %d mods", l.Mods)
 	}
-	list["files"].([]any)[0].(map[string]any)["path"] = "../x.jar"
+	two.(map[string]any)["path"] = "../x.jar"
 	write()
 	if err := build(packDir, out, false); err == nil || !strings.Contains(err.Error(), "unsafe") {
 		t.Errorf("a bad list gave %v", err)
@@ -183,7 +207,8 @@ func TestFabricFollowsTheList(t *testing.T) {
 		}
 		return h
 	}
-	for i, v := range [][2]string{{"27.1", "0.20.1"}, {"27.1", "0.21.0"}} {
+	// The real pack must never be for these, or there would be nothing to ask.
+	for i, v := range [][2]string{{"99.1", "0.99.1"}, {"99.1", "0.99.2"}} {
 		need(v[0], v[1])
 		if err := useFabricProfile(dir, cache); err != nil {
 			t.Fatal(err)
@@ -229,7 +254,7 @@ func TestFabricFollowsTheList(t *testing.T) {
 	if hash() != without {
 		t.Error("friends would update for a mod that only the server runs")
 	}
-	need("27.2", "0.21.0")
+	need("99.2", "0.99.2")
 	if hash() == without {
 		t.Error("another Minecraft counts as the same pack")
 	}

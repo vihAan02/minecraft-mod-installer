@@ -9,6 +9,9 @@ on:
     paths-ignore: ["site/**", "README.md"]
   pull_request:
   workflow_dispatch:
+  # Install in the dashboard, when the last installer couldn't be made.
+  repository_dispatch:
+    types: [install]
 
 permissions:
   contents: read
