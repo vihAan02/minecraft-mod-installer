@@ -108,7 +108,11 @@ func TestBuildNumbersEachNewList(t *testing.T) {
 		t.Errorf("the pack friends update from is wrong: %v", err)
 	}
 	list["files"] = []any{one, two}
-	if again := run("1"); again.BuiltAt != first.BuiltAt {
+	write()
+	if err := build(packDir, out, true); err != nil {
+		t.Fatal(err)
+	}
+	if first.Windows.isIn(out) {
 		t.Error("friends would update for a mod that only the server ran")
 	}
 	list["files"] = []any{server, two}
