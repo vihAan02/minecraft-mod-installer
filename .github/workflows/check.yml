@@ -70,9 +70,15 @@ jobs:
           echo 'mine' >mc/config/yacl.json5
           echo 'mine' >mc/config/voicechat/voicechat-client.properties
           echo 'other' >mc/config/not-in-the-pack.json
+          # Without this it would fetch the pack that friends have now, and not
+          # try the list in this change.
+          jq 'del(.updates)' pack/installer.json >own.json && mv own.json pack/installer.json
           go run ./cmd/installer -headless -minecraft-dir "$PWD/mc"
           game=$(ls -d mc/modpacks/*)
-          test "$(ls "$game"/mods/*.jar | wc -l)" -gt 1
+          jq -r '.files[] | select(.env.client != "unsupported") | .path' pack/modrinth.index.json | tr -d '\r' >players.txt
+          test -s players.txt
+          while read -r f; do test -f "$game/$f" || { echo "$f is missing"; exit 1; }; done <players.txt
+          echo "All $(wc -l <players.txt) mods of this list are there."
           test ! -e "$game/config/not-in-the-pack.json"
           for f in sodium-options.json xaerominimap.txt yacl.json5 voicechat/voicechat-client.properties; do
             cmp "mc/config/$f" "$game/config/$f"
